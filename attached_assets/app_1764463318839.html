@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Easy Video Tracker (Green)</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load tracking.js and its color-tracking module -->
+    <script src="https://cdn.jsdelivr.net/npm/tracking@1.1.3/build/tracking-min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tracking@1.1.3/build/data/color-min.js"></script>
+    <style>
+        /* Custom styles for the mobile-friendly layout */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f4f8;
+            padding: 0;
+            margin: 0;
+        }
+        .container {
+            max-width: 100vw;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 1rem;
+        }
+        #video-container {
+            position: relative;
+            width: 95%;
+            max-width: 500px;
+            margin-bottom: 1rem;
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+        video, canvas {
+            width: 100%;
+            display: block;
+            border-radius: 12px;
+        }
+        #overlay-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            pointer-events: none; /* Allows clicks to pass through to the video */
+        }
+        #output-box {
+            min-height: 60px;
+        }
+    </style>
+</head>
+<body class="bg-gray-50">
+    <div class="container">
+        <h1 class="text-3xl font-bold mb-4 text-gray-800">On-Device Video Tracker</h1>
+        <p class="text-sm text-gray-600 mb-4 text-center">Easiest way to track an object on your iPhone video using color detection.</p>
+
+        <!-- Video Input and Display -->
+        <div class="w-full max-w-sm mb-4">
+            <label for="video-upload" class="block text-sm font-medium text-gray-700 mb-2">1. Upload Video (MOV/MP4)</label>
+            <input type="file" id="video-upload" accept="video/mp4,video/quicktime" class="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-600 hover:file:bg-indigo-100 rounded-lg border border-gray-300 p-2">
+        </div>
+
+        <div id="video-container">
+            <!-- The video element will load the uploaded file -->
+            <video id="video" preload="auto" muted loop></video>
+            <!-- Canvas to overlay the tracking boundary -->
+            <canvas id="overlay-canvas"></canvas>
+        </div>
+
+        <button id="start-tracking-btn" disabled class="w-full max-w-xs py-3 mt-4 text-lg font-semibold rounded-full text-white bg-green-500 hover:bg-green-600 disabled:bg-gray-400 transition shadow-lg">
+            Start Tracking Green
+        </button>
+
+        <!-- Status Output -->
+        <div id="output-box" class="mt-6 p-4 bg-white rounded-lg w-full max-w-sm shadow-md text-sm">
+            <p id="status-message" class="text-gray-700 font-medium">Status: Awaiting video upload...</p>
+        </div>
+
+    </div>
+
+    <script type="module">
+        // Basic Firebase setup is included here for context, though storage is not used in this tracking example.
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, doc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Global variables provided by the environment (required for Firestore/Auth setup)
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        
+        // Initialize Firebase (MANDATORY SETUP)
+        let app;
+        let auth;
+        let db;
+        let userId = 'anonymous';
+
+        if (firebaseConfig) {
+            try {
+                app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                db = getFirestore(app);
+                // 1. Initial Authentication
+                onAuthStateChanged(auth, async (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        // You can now safely perform Firestore operations here, if needed.
+                        console.log("Firebase Auth Ready. User ID:", userId);
+                    } else {
+                        // Sign in anonymously if no token is available or user is signed out
+                        await signInAnonymously(auth);
+                    }
+                });
+            } catch (e) {
+                console.error("Firebase initialization failed:", e);
+            }
+        } else {
+            console.warn("Firebase config not found. Running in standalone mode.");
+        }
+        
+        // -------------------------------------------------------------
+        // VIDEO TRACKING LOGIC
+        // -------------------------------------------------------------
+        
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('overlay-canvas');
+        const uploadInput = document.getElementById('video-upload');
+        const startBtn = document.getElementById('start-tracking-btn');
+        const statusMessage = document.getElementById('status-message');
+        const ctx = canvas.getContext('2d');
+        let tracker = null;
+        
+        // --- Setup Tracking ---
+        window.onload = function() {
+            // Register a color to track (e.g., bright green)
+            // You can register multiple colors with: tracking.ColorTracker.registerColor(name, r, g, b, t)
+            tracking.ColorTracker.registerColor('green', 0, 200, 0, 50); // r, g, b, tolerance (0-255)
+
+            // Create the tracker instance
+            tracker = new tracking.ColorTracker(['green']);
+
+            tracker.on('track', function(event) {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                
+                if (event.data.length > 0) {
+                    event.data.forEach(function(rect) {
+                        // This is where you get the X/Y coordinates of the tracked object
+                        // Use these coordinates (rect.x, rect.y, rect.width, rect.height)
+                        // to drive the 'reframing' logic (i.e., translate and scale the video element).
+                        
+                        // For demonstration, draw a rectangle
+                        ctx.strokeStyle = '#10B981'; // Tailwind green-500
+                        ctx.lineWidth = 4;
+                        ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
+                        
+                        // Display tracking data
+                        statusMessage.innerHTML = `Tracking **Green** | Center: (${Math.round(rect.x + rect.width / 2)}, ${Math.round(rect.y + rect.height / 2)}) | Found: ${event.data.length} objects.`;
+                    });
+                } else {
+                    statusMessage.innerHTML = 'Tracking **Green** | Status: Object not found in frame.';
+                }
+            });
+
+            statusMessage.textContent = 'Status: Awaiting video upload...';
+        };
+
+        // --- Handle Video Upload ---
+        uploadInput.addEventListener('change', (event) => {
+            const file = event.target.files[0];
+            if (file) {
+                const videoURL = URL.createObjectURL(file);
+                video.src = videoURL;
+                startBtn.disabled = false;
+                statusMessage.textContent = 'Status: Video loaded. Click "Start Tracking Green" to begin.';
+            } else {
+                startBtn.disabled = true;
+                statusMessage.textContent = 'Status: Awaiting video upload...';
+            }
+        });
+
+        // --- Video Metadata and Canvas Setup ---
+        video.addEventListener('loadedmetadata', function() {
+            // Set canvas dimensions to match video dimensions
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            
+            // Adjust the container size to ensure the canvas overlays correctly
+            const ratio = video.videoHeight / video.videoWidth;
+            const container = document.getElementById('video-container');
+            container.style.paddingTop = `${ratio * 100}%`;
+            container.style.height = '0';
+        });
+
+        // --- Start Tracking Button ---
+        startBtn.addEventListener('click', () => {
+            if (video.src) {
+                // tracking.js needs to be run against a video element
+                tracking.track('#video', tracker, { camera: false });
+                video.play();
+                statusMessage.textContent = 'Status: Tracking started...';
+            }
+        });
+
+    </script>
+</body>
+</html>
+
